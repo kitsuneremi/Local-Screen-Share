@@ -27,8 +27,12 @@ Cài `RemoteView.apk` trên Android bằng Android Studio hoặc `adb install -r
 4. Android tự tìm host và hiển thị tên/IP.
 5. Android tự đọc độ phân giải vật lý/tần số quét rồi chạm host.
 6. Android gửi `RVCONFIG` tới UDP 5002.
-7. WindowsHost cập nhật `vdd_settings.xml`, restart Virtual Display Driver và Windows thấy monitor mới.
+7. WindowsHost cập nhật `vdd_settings.xml`, bật Virtual Display Driver và Windows thấy monitor mới.
 8. Android mở TCP 5003 tới WindowsHost; Host chụp virtual display và gửi JPEG frame để Android hiển thị toàn màn hình, với menu overlay có thể thu gọn.
+
+Virtual Display Driver luôn ở trạng thái tắt khi Windows khởi động hoặc khi không có Android kết nối. Host chỉ bật driver sau khi nhận `RVCONFIG`, rồi tắt lại khi Android ngắt kết nối hoặc đóng ứng dụng.
+
+Trong giao diện Windows Host có tùy chọn `Khởi động cùng Windows`. Khi bật, RemoteView chạy ngầm ở tray sau khi Windows khởi động.
 
 ## Build lại
 

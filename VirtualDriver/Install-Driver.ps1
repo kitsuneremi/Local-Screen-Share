@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -125,7 +125,11 @@ try {
         } |
         Select-Object -First 1
     if ($existingDevice) {
-        Write-Host "Virtual Display Driver đã tồn tại và đang hoạt động."
+        & pnputil.exe /disable-device $existingDevice.InstanceId
+        if ($LASTEXITCODE -ne 0) {
+            throw "Không thể tắt Virtual Display Driver hiện có ($LASTEXITCODE)."
+        }
+        Write-Host "Virtual Display Driver đã tồn tại và đã được tắt."
         return
     }
 
@@ -149,7 +153,12 @@ try {
         throw "nefcon đã chạy nhưng Windows không khởi động Virtual Display Driver."
     }
 
-    Write-Host "Virtual Display Driver đã được cài."
+    & pnputil.exe /disable-device $device.InstanceId
+    if ($LASTEXITCODE -ne 0) {
+        throw "Không thể tắt Virtual Display Driver sau khi cài ($LASTEXITCODE)."
+    }
+
+    Write-Host "Virtual Display Driver đã được cài và tắt."
 }
 finally {
     if (Test-Path -LiteralPath $tempRoot) {

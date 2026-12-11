@@ -17,6 +17,12 @@ statusNotificationTargets:
 > [!NOTE]
 > RemoteView không còn dùng sample này. Installer hiện cài Virtual Display Driver của VirtualDrivers (MikeTheTech) qua WinGet; tài liệu và source dưới đây chỉ được giữ lại để tham khảo Microsoft IddCx sample.
 
+## Vòng đời driver của RemoteView
+
+`Install-Driver.ps1` đặt `monitors/count` về `0` và tắt device sau khi cài.
+`Enable-Driver.ps1` chỉ được gọi khi Windows Host nhận cấu hình Android.
+`Disable-Driver.ps1` được gọi khi Android ngắt kết nối hoặc Windows Host đóng.
+
 This is a sample driver that shows how to create a Windows Indirect Display Driver using IddCx (Indirect Display Driver Class eXtension).
 
 ## Background reading ##
