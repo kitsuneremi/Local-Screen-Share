@@ -1,0 +1,20 @@
+# RemoteView Android Client
+
+Ứng dụng Kotlin tìm Windows host bằng UDP multicast/broadcast và probe subnet Wi‑Fi, tự đọc độ phân giải vật lý/tần số quét, gửi cấu hình tới host và hiển thị stream TCP.
+
+## Build
+
+Mở thư mục bằng Android Studio hoặc chạy Gradle 8.10.2:
+
+```powershell
+gradle -p . assembleDebug
+```
+
+## Chạy
+
+1. Cài APK.
+2. App tự hiển thị độ phân giải vật lý, tần số quét và density.
+3. Chạm host trong danh sách. Nếu không thấy host, nhập IP Windows host và bấm `Kết nối IP host`.
+4. WindowsHost tạo hoặc cập nhật virtual display theo đúng thông số màn hình Android.
+5. App chuyển sang chiều ngang, tự kết nối TCP 5003 và hiển thị hình ảnh virtual display toàn màn hình.
+6. Bấm icon menu nhỏ để mở/đóng bảng chọn bên cạnh; thanh `Độ mờ menu` điều chỉnh độ trong suốt để menu ít che hình.

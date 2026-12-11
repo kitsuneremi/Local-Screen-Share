@@ -1,0 +1,33 @@
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# IDE files
+.vs/
+.idea/
+*.user
+*.suo
+
+# Build outputs
+dist/
+**/bin/
+**/obj/
+**/build/
+**/x64/
+**/.gradle/
+**/.kotlin/
+**/local.properties
+*.apk
+*.aab
+*.exe
+*.dll
+*.pdb
+*.sys
+*.cat
+*.cab
+*.msi
+
+# Logs and temporary files
+*.log
+*.tmp
+driver-build-diag.txt
