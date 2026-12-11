@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text;
 using System.Xml;
@@ -12,7 +13,16 @@ public sealed class VirtualMonitorManager
     public void Configure(int width, int height, int fps)
     {
         WriteConfig(width, height, fps);
-        ApplyLiveDisplayCount(1);
+        try
+        {
+            EnableDriver();
+            ApplyLiveDisplayCount(1);
+        }
+        catch
+        {
+            DisableDriver();
+            throw;
+        }
     }
 
     public void Disconnect(bool updateLiveDriver = true)
@@ -24,7 +34,52 @@ public sealed class VirtualMonitorManager
         }
     }
 
-    public void Stop() { }
+    private static void DisableDriver()
+    {
+        RunElevatedDriverScript("Disable-Driver.ps1");
+    }
+
+    private static void RunElevatedDriverScript(string scriptName)
+    {
+        var script = FindDriverScript(scriptName);
+        if (!File.Exists(script))
+        {
+            throw new FileNotFoundException(
+                $"Không tìm thấy script quản lý driver: {scriptName}",
+                script);
+        }
+
+        using var process = Process.Start(new ProcessStartInfo
+        {
+            FileName = "powershell.exe",
+            Arguments = $"-NoProfile -ExecutionPolicy Bypass -File \"{script}\"",
+            Verb = "runas",
+            UseShellExecute = true,
+            WindowStyle = ProcessWindowStyle.Hidden
+        }) ?? throw new InvalidOperationException(
+            $"Không thể chạy script quản lý driver: {scriptName}");
+
+        process.WaitForExit();
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException(
+                $"Script quản lý driver thất bại ({process.ExitCode}): {scriptName}");
+        }
+    }
+
+    private static string FindDriverScript(string scriptName)
+    {
+        var candidates = new[]
+        {
+            Path.Combine(AppContext.BaseDirectory, scriptName),
+            Path.GetFullPath(Path.Combine(
+                AppContext.BaseDirectory,
+                "..", "..", "..", "..", "..",
+                "VirtualDriver", scriptName))
+        };
+
+        return candidates.FirstOrDefault(File.Exists) ?? candidates[0];
+    }
 
     private static void WriteConfig(int monitorCount)
     {

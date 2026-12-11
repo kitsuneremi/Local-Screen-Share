@@ -31,6 +31,10 @@ Cài `RemoteView.apk` trên Android bằng Android Studio hoặc `adb install -r
 
 Host và Android hiện phát hành cùng phiên bản `1.1.0`. Host hiển thị địa chỉ IPv4, cho phép bật/tắt khởi động cùng Windows và ghi lịch sử kết nối/ngắt kết nối tại `%ProgramData%\RemoteView\host.log`; chỉ cho phép một Host chạy mỗi máy. Đóng cửa sổ Host cho phép thu xuống khay hoặc thoát hoàn toàn, có tùy chọn ghi nhớ. Giao diện Host và Client dùng nền sáng, màu nhấn teal `#18E0D9` và overlay `#8718E0D9`. Lỗi cài driver được ghi tại `%ProgramData%\RemoteView\driver-install-details.log`; Code 43 được khôi phục bằng cách tạo lại device node và đưa cấu hình về 1920x1080@60, nhưng monitor chỉ bật sau khi client kết nối.
 
+Virtual Display Driver luôn ở trạng thái tắt khi Windows khởi động hoặc khi không có Android kết nối. Host chỉ bật driver sau khi nhận `RVCONFIG`, rồi tắt lại khi Android ngắt kết nối hoặc đóng ứng dụng.
+
+Trong giao diện Windows Host có tùy chọn `Khởi động cùng Windows`. Khi bật, RemoteView chạy ngầm ở tray sau khi Windows khởi động.
+
 ## Build lại
 
 Windows installer:

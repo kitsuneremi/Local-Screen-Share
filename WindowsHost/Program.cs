@@ -3,7 +3,7 @@ namespace RemoteView.Host;
 internal static class Program
 {
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
         using var mutex = new Mutex(
             initiallyOwned: true,

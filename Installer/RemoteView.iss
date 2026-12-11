@@ -22,6 +22,8 @@ Source: "{#SourceDir}\Host\RemoteView.Host.exe"; DestDir: "{app}"; Flags: ignore
 Source: "{#SourceDir}\Install-Driver.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\Uninstall-Driver.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\Restart-Driver.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\Enable-Driver.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\Disable-Driver.ps1"; DestDir: "{app}"; Flags: ignoreversion
 
 [Dirs]
 Name: "{commonappdata}\RemoteView"; Permissions: users-modify

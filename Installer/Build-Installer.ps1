@@ -19,6 +19,8 @@ $hostExe = $hostExeCandidates |
 $installScript = Join-Path $root "VirtualDriver\Install-Driver.ps1"
 $uninstallScript = Join-Path $root "VirtualDriver\Uninstall-Driver.ps1"
 $restartScript = Join-Path $root "VirtualDriver\Restart-Driver.ps1"
+$enableScript = Join-Path $root "VirtualDriver\Enable-Driver.ps1"
+$disableScript = Join-Path $root "VirtualDriver\Disable-Driver.ps1"
 
 foreach ($path in @($hostExe, $installScript, $uninstallScript, $restartScript)) {
     if (-not $path -or -not (Test-Path -LiteralPath $path)) {

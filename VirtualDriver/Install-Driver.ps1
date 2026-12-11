@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 
 $logDirectory = Join-Path $env:ProgramData "RemoteView"
 New-Item -ItemType Directory -Path $logDirectory -Force | Out-Null
