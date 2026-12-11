@@ -25,27 +25,13 @@ public sealed class VirtualMonitorManager
         }
     }
 
-    public void Disconnect()
+    public void Disconnect(bool updateLiveDriver = true)
     {
         WriteConfig(0);
-        try
+        if (updateLiveDriver)
         {
             ApplyLiveDisplayCount(0);
         }
-        finally
-        {
-            DisableDriver();
-        }
-    }
-
-    public void Stop()
-    {
-        DisableDriver();
-    }
-
-    private static void EnableDriver()
-    {
-        RunElevatedDriverScript("Enable-Driver.ps1");
     }
 
     private static void DisableDriver()

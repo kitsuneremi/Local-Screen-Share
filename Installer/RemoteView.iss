@@ -3,7 +3,7 @@
 
 [Setup]
 AppName=RemoteView
-AppVersion=1.0
+AppVersion=1.1.0
 AppPublisher=RemoteView
 DefaultDirName={autopf}\RemoteView
 DefaultGroupName=RemoteView

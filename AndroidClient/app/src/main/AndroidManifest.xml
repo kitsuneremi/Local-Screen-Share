@@ -7,9 +7,9 @@
 
     <application
         android:allowBackup="false"
-        android:label="RemoteView"
+        android:label="RemoteView 1.1.0"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:theme="@style/AppTheme"
         android:usesCleartextTraffic="true">
         <activity
             android:name=".MainActivity"

@@ -12,18 +12,24 @@ namespace RemoteView.Host;
 public sealed class ScreenStreamer : IDisposable
 {
     private const int StreamPort = 5003;
+    private const int TargetStreamFps = 60;
+    private const int MinimumEncodedDimension = 320;
+    private const int MaximumEncodedDimension = 2560;
+    private const int MinimumJpegQuality = 20;
     private readonly TcpListener _listener = new(IPAddress.Any, StreamPort);
     private readonly Action<string> _onStatus;
     private CancellationTokenSource? _cancellation;
     private Task? _task;
-    private int _targetFps = 30;
+    private int _quality = 65;
+    private int _bandwidthLimitMbps;
     private int _missingDisplayReported;
     private int _captureErrorReported;
     private Rectangle? _captureBounds;
     private Bitmap? _captureBitmap;
     private Graphics? _captureGraphics;
+    private Bitmap? _encodedBitmap;
+    private Graphics? _encodedGraphics;
     private MemoryStream? _captureOutput;
-    private EncoderParameters? _encoderParameters;
     private Rectangle? _cachedBounds;
     private long _lastBoundsCheck;
 
@@ -44,9 +50,18 @@ public sealed class ScreenStreamer : IDisposable
         _task = Task.Run(() => AcceptLoopAsync(_cancellation.Token));
     }
 
-    public void Configure(int fps)
+    public void Configure()
     {
-        Volatile.Write(ref _targetFps, Math.Clamp(fps, 15, 240));
+        Volatile.Write(ref _quality, 65);
+        Volatile.Write(ref _bandwidthLimitMbps, 0);
+    }
+
+    public void ConfigureStream(int quality, int bandwidthLimitMbps)
+    {
+        Volatile.Write(ref _quality, Math.Clamp(quality, 0, 100));
+        Volatile.Write(
+            ref _bandwidthLimitMbps,
+            bandwidthLimitMbps is 5 or 15 ? bandwidthLimitMbps : 0);
     }
 
     public void Stop()
@@ -90,7 +105,7 @@ public sealed class ScreenStreamer : IDisposable
         {
             using var stream = client.GetStream();
             client.NoDelay = true;
-            client.SendBufferSize = 1_048_576;
+            client.SendBufferSize = 65_536;
             while (!cancellationToken.IsCancellationRequested)
             {
                 var frameStart = Stopwatch.GetTimestamp();
@@ -104,14 +119,16 @@ public sealed class ScreenStreamer : IDisposable
                     continue;
                 }
 
-                var header = new byte[sizeof(int)];
-                BinaryPrimitives.WriteInt32BigEndian(header, frameLength);
-                await stream.WriteAsync(header, cancellationToken);
-                await stream.WriteAsync(frame.AsMemory(0, frameLength), cancellationToken);
+                if (frameLength > 0)
+                {
+                    var header = new byte[sizeof(int)];
+                    BinaryPrimitives.WriteInt32BigEndian(header, frameLength);
+                    await stream.WriteAsync(header, cancellationToken);
+                    await stream.WriteAsync(frame.AsMemory(0, frameLength), cancellationToken);
+                }
 
-                var fps = Volatile.Read(ref _targetFps);
                 var elapsed = Stopwatch.GetElapsedTime(frameStart);
-                var remaining = 1_000d / fps - elapsed.TotalMilliseconds;
+                var remaining = 1_000d / TargetStreamFps - elapsed.TotalMilliseconds;
                 if (remaining > 0)
                 {
                     await Task.Delay(TimeSpan.FromMilliseconds(remaining), cancellationToken);
@@ -154,9 +171,6 @@ public sealed class ScreenStreamer : IDisposable
                 _captureBitmap = new Bitmap(bounds.Value.Width, bounds.Value.Height);
                 _captureGraphics = Graphics.FromImage(_captureBitmap);
                 _captureOutput = new MemoryStream();
-                _encoderParameters = new EncoderParameters(1);
-                _encoderParameters.Param[0] =
-                    new EncoderParameter(Encoder.Quality, 65L);
             }
 
             _captureGraphics.CopyFromScreen(
@@ -166,11 +180,46 @@ public sealed class ScreenStreamer : IDisposable
                 0,
                 bounds.Value.Size);
 
-            _captureOutput.SetLength(0);
-            _captureOutput.Position = 0;
-            _captureBitmap.Save(_captureOutput, JpegEncoder, _encoderParameters);
-            frameLength = checked((int)_captureOutput.Length);
-            return _captureOutput.GetBuffer();
+            var qualitySetting = Volatile.Read(ref _quality);
+            var jpegQuality = 35L + (55L * qualitySetting / 100);
+            var maxDimension = MinimumEncodedDimension +
+                (MaximumEncodedDimension - MinimumEncodedDimension) * qualitySetting / 100;
+            var bandwidthLimit = Volatile.Read(ref _bandwidthLimitMbps);
+            if (bandwidthLimit == 5)
+            {
+                maxDimension = Math.Min(maxDimension, 800);
+                jpegQuality = Math.Min(jpegQuality, 55);
+            }
+            else if (bandwidthLimit == 15)
+            {
+                maxDimension = Math.Min(maxDimension, 1600);
+                jpegQuality = Math.Min(jpegQuality, 70);
+            }
+
+            var maxFrameBytes = bandwidthLimit == 0
+                ? int.MaxValue
+                : (int)(bandwidthLimit * 1_000_000d / 8 / TargetStreamFps * 0.95);
+
+            for (var attempt = 0; attempt < 6; attempt++)
+            {
+                _captureOutput.SetLength(0);
+                _captureOutput.Position = 0;
+                var encodedBitmap = GetEncodedBitmap(bounds.Value.Size, maxDimension);
+                using var parameters = new EncoderParameters(1);
+                parameters.Param[0] = new EncoderParameter(Encoder.Quality, jpegQuality);
+                encodedBitmap.Save(_captureOutput, JpegEncoder, parameters);
+                frameLength = checked((int)_captureOutput.Length);
+                if (frameLength <= maxFrameBytes)
+                {
+                    return _captureOutput.GetBuffer();
+                }
+
+                jpegQuality = Math.Max(MinimumJpegQuality, jpegQuality - 10);
+                maxDimension = Math.Max(MinimumEncodedDimension, maxDimension * 3 / 4);
+            }
+
+            frameLength = 0;
+            return Array.Empty<byte>();
         }
         catch (Win32Exception ex)
         {
@@ -228,13 +277,49 @@ public sealed class ScreenStreamer : IDisposable
     {
         _captureGraphics?.Dispose();
         _captureBitmap?.Dispose();
+        _encodedGraphics?.Dispose();
+        _encodedBitmap?.Dispose();
         _captureOutput?.Dispose();
-        _encoderParameters?.Dispose();
         _captureGraphics = null;
         _captureBitmap = null;
+        _encodedGraphics = null;
+        _encodedBitmap = null;
         _captureOutput = null;
-        _encoderParameters = null;
         _captureBounds = null;
+    }
+
+    private Bitmap GetEncodedBitmap(Size captureSize, int maxDimension)
+    {
+        var scale = Math.Min(1d, (double)maxDimension /
+            Math.Max(captureSize.Width, captureSize.Height));
+        var encodedSize = new Size(
+            Math.Max(1, (int)Math.Round(captureSize.Width * scale)),
+            Math.Max(1, (int)Math.Round(captureSize.Height * scale)));
+
+        if (encodedSize == captureSize)
+        {
+            return _captureBitmap!;
+        }
+
+        if (_encodedBitmap is null ||
+            _encodedGraphics is null ||
+            _encodedBitmap.Size != encodedSize)
+        {
+            _encodedGraphics?.Dispose();
+            _encodedBitmap?.Dispose();
+            _encodedBitmap = new Bitmap(encodedSize.Width, encodedSize.Height);
+            _encodedGraphics = Graphics.FromImage(_encodedBitmap);
+            _encodedGraphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Low;
+            _encodedGraphics.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighSpeed;
+            _encodedGraphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighSpeed;
+        }
+
+        _encodedGraphics.DrawImage(
+            _captureBitmap!,
+            new Rectangle(Point.Empty, encodedSize),
+            new Rectangle(Point.Empty, captureSize),
+            GraphicsUnit.Pixel);
+        return _encodedBitmap;
     }
 
     private static bool IsSameDisplay(string screenDeviceName, string displayDeviceName)

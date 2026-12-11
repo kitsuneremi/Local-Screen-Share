@@ -18,3 +18,6 @@ gradle -p . assembleDebug
 4. WindowsHost tạo hoặc cập nhật virtual display theo đúng thông số màn hình Android.
 5. App chuyển sang chiều ngang, tự kết nối TCP 5003 và hiển thị hình ảnh virtual display toàn màn hình.
 6. Bấm icon menu nhỏ để mở/đóng bảng chọn bên cạnh; thanh `Độ mờ menu` điều chỉnh độ trong suốt để menu ít che hình.
+7. Trong menu, slider `Hiệu năng ← Chất lượng` điều chỉnh độ phân giải/JPEG; giới hạn mạng chọn 5 Mbps, 15 Mbps hoặc không giới hạn. Stream nhắm mục tiêu 60 FPS.
+
+Client version: `1.1.0`. Giao diện dùng màu nhấn teal `#18E0D9`, overlay `#8718E0D9` và nền sáng đồng bộ với Host.
