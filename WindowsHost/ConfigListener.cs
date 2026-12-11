@@ -9,14 +9,23 @@ public sealed class ConfigListener : IDisposable
     private const int ControlPort = 5002;
     private readonly Action<int, int, int> _onConfig;
     private readonly Action _onDisconnect;
+    private readonly Action<IPAddress, bool> _onConnectionChanged;
+    private readonly Action<int, int> _onStreamSettings;
     private readonly UdpClient _socket = new(AddressFamily.InterNetwork);
+    private readonly HashSet<IPAddress> _connectedClients = new();
     private CancellationTokenSource? _cancellation;
     private Task? _task;
 
-    public ConfigListener(Action<int, int, int> onConfig, Action onDisconnect)
+    public ConfigListener(
+        Action<int, int, int> onConfig,
+        Action onDisconnect,
+        Action<IPAddress, bool> onConnectionChanged,
+        Action<int, int> onStreamSettings)
     {
         _onConfig = onConfig;
         _onDisconnect = onDisconnect;
+        _onConnectionChanged = onConnectionChanged;
+        _onStreamSettings = onStreamSettings;
     }
 
     public void Start()
@@ -52,7 +61,26 @@ public sealed class ConfigListener : IDisposable
                 var parts = message.Split('|');
                 if (parts.Length == 1 && parts[0] == "RVDISCONNECT")
                 {
-                    _onDisconnect();
+                    if (result.RemoteEndPoint is IPEndPoint disconnectEndpoint &&
+                        _connectedClients.Remove(disconnectEndpoint.Address))
+                    {
+                        _onConnectionChanged(disconnectEndpoint.Address, false);
+                        if (_connectedClients.Count == 0)
+                        {
+                            _onDisconnect();
+                        }
+                    }
+                    continue;
+                }
+
+                if (parts.Length == 3 &&
+                    parts[0] == "RVSTREAM" &&
+                    int.TryParse(parts[1], out var quality) &&
+                    int.TryParse(parts[2], out var bandwidthLimitMbps) &&
+                    quality is >= 0 and <= 100 &&
+                    bandwidthLimitMbps is 0 or 5 or 15)
+                {
+                    _onStreamSettings(quality, bandwidthLimitMbps);
                     continue;
                 }
 
@@ -82,6 +110,11 @@ public sealed class ConfigListener : IDisposable
                     continue;
                 }
 
+                if (result.RemoteEndPoint is IPEndPoint endpoint &&
+                    _connectedClients.Add(endpoint.Address))
+                {
+                    _onConnectionChanged(endpoint.Address, true);
+                }
                 _onConfig(width, height, fps);
             }
             catch (OperationCanceledException)

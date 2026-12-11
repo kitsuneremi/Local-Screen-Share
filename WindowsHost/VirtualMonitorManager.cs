@@ -15,10 +15,13 @@ public sealed class VirtualMonitorManager
         ApplyLiveDisplayCount(1);
     }
 
-    public void Disconnect()
+    public void Disconnect(bool updateLiveDriver = true)
     {
         WriteConfig(0);
-        ApplyLiveDisplayCount(0);
+        if (updateLiveDriver)
+        {
+            ApplyLiveDisplayCount(0);
+        }
     }
 
     public void Stop() { }

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="rv_teal">#18E0D9</color>
+    <color name="rv_teal_overlay">#8718E0D9</color>
+    <color name="rv_navy">#10242B</color>
+    <color name="rv_background">#F2F7F7</color>
+    <color name="rv_muted">#5A7075</color>
+    <color name="rv_white">#FFFFFF</color>
+</resources>

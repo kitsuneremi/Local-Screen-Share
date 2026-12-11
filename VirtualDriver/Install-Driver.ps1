@@ -1,14 +1,58 @@
 $ErrorActionPreference = "Stop"
 
-$principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
-if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    throw "Hãy chạy script này bằng quyền Administrator."
+$logDirectory = Join-Path $env:ProgramData "RemoteView"
+New-Item -ItemType Directory -Path $logDirectory -Force | Out-Null
+$installLog = Join-Path $logDirectory "driver-install-details.log"
+
+function Write-InstallLog([string]$message) {
+    Add-Content -LiteralPath $installLog -Value "$(Get-Date -Format o) $message" -Encoding UTF8
+}
+
+function Set-RecoveryDisplayMode([xml]$settings, [string]$settingsFile) {
+    $nodes = @{
+        Count = $settings.SelectSingleNode("/vdd_settings/monitors/count")
+        GlobalRefresh = $settings.SelectSingleNode("/vdd_settings/global/g_refresh_rate")
+        Width = $settings.SelectSingleNode("/vdd_settings/resolutions/resolution/width")
+        Height = $settings.SelectSingleNode("/vdd_settings/resolutions/resolution/height")
+        Refresh = $settings.SelectSingleNode("/vdd_settings/resolutions/resolution/refresh_rate")
+    }
+    if ($nodes.Values -contains $null) {
+        throw "Không thể đặt chế độ khôi phục: vdd_settings.xml thiếu phần tử cần thiết."
+    }
+
+    $nodes["Count"].InnerText = "0"
+    $nodes["GlobalRefresh"].InnerText = "60"
+    $nodes["Width"].InnerText = "1920"
+    $nodes["Height"].InnerText = "1080"
+    $nodes["Refresh"].InnerText = "60"
+    $settings.Save($settingsFile)
 }
 
 $tempRoot = Join-Path $env:TEMP "RemoteView-VDD-$([guid]::NewGuid())"
 $configDirectory = "C:\VirtualDisplayDriver"
 
+$principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw "Hãy chạy script này bằng quyền Administrator."
+}
+
+$installMutex = New-Object System.Threading.Mutex($false, "Global\RemoteViewDriverInstall")
+$mutexAcquired = $false
+
 try {
+    try {
+        $mutexAcquired = $installMutex.WaitOne()
+    }
+    catch [System.Threading.AbandonedMutexException] {
+        $mutexAcquired = $true
+        Write-InstallLog "Previous driver install ended unexpectedly; continuing after acquiring its lock."
+    }
+
+    if (-not $mutexAcquired) {
+        throw "Another Virtual Display Driver installation is still running."
+    }
+
+    Write-InstallLog "Starting Virtual Display Driver install. Script=$PSCommandPath"
     New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
 
     $release = Invoke-RestMethod `
@@ -99,7 +143,7 @@ try {
     }
 
     $settings = [xml](Get-Content -LiteralPath $settingsFile -Raw)
-    $monitorCount = $settings.vdd_settings.monitors.count
+    $monitorCount = $settings.SelectSingleNode("/vdd_settings/monitors/count")
     if ($null -eq $monitorCount) {
         throw "vdd_settings.xml không có phần tử monitors/count."
     }
@@ -113,46 +157,128 @@ try {
         -Value $configDirectory `
         -Force
 
-    & icacls.exe $configDirectory /grant '*S-1-5-32-545:(OI)(CI)M'
-    if ($LASTEXITCODE -ne 0) {
-        throw "Không thể cấp quyền ghi cấu hình cho RemoteView."
+    $aclOutput = & icacls.exe $configDirectory /grant '*S-1-5-32-545:(OI)(CI)M' 2>&1
+    $aclExitCode = $LASTEXITCODE
+    foreach ($line in $aclOutput) {
+        Write-InstallLog "icacls: $line"
+    }
+    if ($aclExitCode -ne 0) {
+        throw "Không thể cấp quyền ghi cấu hình cho RemoteView ($aclExitCode)."
     }
 
-    $existingDevice = Get-PnpDevice -PresentOnly -Class Display -ErrorAction SilentlyContinue |
-        Where-Object {
-            $_.HardwareID -match '^Root\\MttVDD$' -and
-            $_.Status -eq "OK"
-        } |
+    $existingDevice = Get-PnpDevice -Class Display -ErrorAction SilentlyContinue |
+        Where-Object { $_.HardwareID -match '^Root\\MttVDD$' } |
         Select-Object -First 1
     if ($existingDevice) {
-        Write-Host "Virtual Display Driver đã tồn tại và đang hoạt động."
-        return
+        $existingProblem = Get-PnpDeviceProperty `
+            -InstanceId $existingDevice.InstanceId `
+            -KeyName "DEVPKEY_Device_ProblemCode" `
+            -ErrorAction SilentlyContinue
+        $existingProblemCode = if ($existingProblem) { [int]$existingProblem.Data } else { 0 }
+        Write-InstallLog "Existing device status=$($existingDevice.Status), problemCode=$existingProblemCode."
+
+        if ($existingProblemCode -eq 43) {
+            Write-InstallLog "UMDF reported Code 43; resetting VDD to 1920x1080@60 and recreating its device node."
+            Set-RecoveryDisplayMode $settings $settingsFile
+
+            $removeOutput = & $nefcon --remove-device-node `
+                --hardware-id "Root\MttVDD" `
+                --class-guid "4D36E968-E325-11CE-BFC1-08002BE10318" 2>&1
+            $removeExitCode = $LASTEXITCODE
+            foreach ($line in $removeOutput) {
+                Write-InstallLog "nefcon remove node: $line"
+            }
+            if ($removeExitCode -ne 0) {
+                throw "Không thể tạo lại device node đang lỗi Code 43 ($removeExitCode)."
+            }
+
+            $removeDeadline = [DateTime]::UtcNow.AddSeconds(15)
+            do {
+                $existingDevice = Get-PnpDevice -PresentOnly -Class Display -ErrorAction SilentlyContinue |
+                    Where-Object { $_.HardwareID -match '^Root\\MttVDD$' } |
+                    Select-Object -First 1
+                if (-not $existingDevice) {
+                    break
+                }
+                Start-Sleep -Milliseconds 500
+            } while ([DateTime]::UtcNow -lt $removeDeadline)
+
+            if ($existingDevice) {
+                throw "Windows chưa gỡ device node cũ của Virtual Display Driver."
+            }
+        }
+        elseif ($existingProblemCode -eq 22) {
+            Write-InstallLog "Device is explicitly disabled (Code 22); enabling it before driver update."
+            $enableOutput = & pnputil.exe /enable-device $existingDevice.InstanceId 2>&1
+            $enableExitCode = $LASTEXITCODE
+            foreach ($line in $enableOutput) {
+                Write-InstallLog "pnputil enable: $line"
+            }
+            if ($enableExitCode -ne 0) {
+                throw "Không thể bật Virtual Display Driver đang bị disable ($enableExitCode)."
+            }
+        }
+        elseif ($existingProblemCode -ne 0) {
+            Write-InstallLog "Existing device has problem code $existingProblemCode; reinstalling without an enable request."
+        }
     }
 
-    & $nefcon install $inf.FullName "Root\MttVDD" --no-duplicates
-    if ($LASTEXITCODE -ne 0) {
-        throw "nefcon cài Virtual Display Driver thất bại ($LASTEXITCODE)."
+    $nefconOutput = & $nefcon install $inf.FullName "Root\MttVDD" --no-duplicates --remove-duplicates 2>&1
+    $nefconExitCode = $LASTEXITCODE
+    foreach ($line in $nefconOutput) {
+        Write-InstallLog "nefcon: $line"
+    }
+    if ($nefconExitCode -ne 0) {
+        throw "nefcon cài Virtual Display Driver thất bại ($nefconExitCode)."
     }
 
-    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    $stableSince = $null
+    $lastProblemCode = 0
+    Write-InstallLog "Checking device health for 90 seconds before reporting success."
+    $deadline = [DateTime]::UtcNow.AddSeconds(120)
     do {
         $device = Get-PnpDevice -PresentOnly -Class Display -ErrorAction SilentlyContinue |
             Where-Object { $_.HardwareID -match '^Root\\MttVDD$' } |
             Select-Object -First 1
-        if ($device -and $device.Status -eq "OK") {
-            break
+        if ($device) {
+            $problem = Get-PnpDeviceProperty `
+                -InstanceId $device.InstanceId `
+                -KeyName "DEVPKEY_Device_ProblemCode" `
+                -ErrorAction SilentlyContinue
+            $lastProblemCode = if ($problem) { [int]$problem.Data } else { 0 }
+            if ($device.Status -eq "OK" -and $lastProblemCode -eq 0) {
+                if ($null -eq $stableSince) {
+                    $stableSince = [DateTime]::UtcNow
+                }
+                elseif ([DateTime]::UtcNow -ge $stableSince.AddSeconds(90)) {
+                    break
+                }
+            }
+            else {
+                $stableSince = $null
+            }
         }
         Start-Sleep -Milliseconds 500
     } while ([DateTime]::UtcNow -lt $deadline)
 
-    if (-not $device -or $device.Status -ne "OK") {
-        throw "nefcon đã chạy nhưng Windows không khởi động Virtual Display Driver."
+    if (-not $device -or $device.Status -ne "OK" -or $lastProblemCode -ne 0 -or
+        $null -eq $stableSince -or [DateTime]::UtcNow -lt $stableSince.AddSeconds(90)) {
+        throw "Virtual Display Driver không ổn định sau khi cài (Status=$($device.Status), ProblemCode=$lastProblemCode)."
     }
 
-    Write-Host "Virtual Display Driver đã được cài."
+    Write-Host "Virtual Display Driver đã được cài và đang chạy."
+    Write-InstallLog "SUCCESS: Virtual Display Driver stayed healthy for 90 seconds."
+}
+catch {
+    Write-InstallLog "FAILED: $($_.Exception.ToString())"
+    throw
 }
 finally {
     if (Test-Path -LiteralPath $tempRoot) {
         Remove-Item -LiteralPath $tempRoot -Recurse -Force
     }
+    if ($mutexAcquired) {
+        $installMutex.ReleaseMutex()
+    }
+    $installMutex.Dispose()
 }

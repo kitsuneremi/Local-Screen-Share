@@ -23,6 +23,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.ArrayAdapter
+import android.widget.AdapterView
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -31,6 +32,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.SeekBar
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import java.util.Locale
@@ -54,6 +56,9 @@ class MainActivity : Activity() {
     private lateinit var disconnectButton: Button
     private lateinit var statsToggle: Button
     private lateinit var statsView: TextView
+    private lateinit var streamQuality: SeekBar
+    private lateinit var streamQualityValue: TextView
+    private lateinit var bandwidthLimit: Spinner
 
     private val hosts = mutableListOf<HostInfo>()
     private val manualHosts = mutableSetOf<String>()
@@ -68,6 +73,8 @@ class MainActivity : Activity() {
     private var displayHeight = 0
     private var refreshRate = 60
     private var densityDpi = 0
+    private var streamQualitySetting = 65
+    private var bandwidthLimitMbps = 0
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var dragStartRawX = 0f
@@ -91,6 +98,19 @@ class MainActivity : Activity() {
     private var displayedBitmap: Bitmap? = null
 
     private val drawLatestFrameRunnable = Runnable { drawLatestFrame() }
+
+    private val streamSettingsRunnable = Runnable {
+        val host = connectedHost ?: return@Runnable
+        val quality = streamQualitySetting
+        val bandwidth = bandwidthLimitMbps
+        Thread {
+            try {
+                ConnectionRequester.configureStream(host, quality, bandwidth)
+            } catch (ex: Exception) {
+                showError(ex)
+            }
+        }.start()
+    }
 
     private val refreshRunnable = object : Runnable {
         override fun run() {
@@ -124,6 +144,9 @@ class MainActivity : Activity() {
         disconnectButton = findViewById(R.id.disconnect_button)
         statsToggle = findViewById(R.id.stats_toggle)
         statsView = findViewById(R.id.stats_view)
+        streamQuality = findViewById(R.id.stream_quality)
+        streamQualityValue = findViewById(R.id.stream_quality_value)
+        bandwidthLimit = findViewById(R.id.bandwidth_limit)
         menuToggle.visibility = View.GONE
         statsView.visibility = View.GONE
 
@@ -156,6 +179,49 @@ class MainActivity : Activity() {
             override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
             override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
         })
+
+        val streamPreferences = getSharedPreferences("stream-settings", Context.MODE_PRIVATE)
+        streamQualitySetting = streamPreferences.getInt("quality", 65).coerceIn(0, 100)
+        bandwidthLimitMbps = streamPreferences.getInt("bandwidth_mbps", 0)
+            .takeIf { it == 0 || it == 5 || it == 15 } ?: 0
+        streamQuality.progress = streamQualitySetting
+        streamQualityValue.text = "$streamQualitySetting%"
+        bandwidthLimit.setSelection(
+            when (bandwidthLimitMbps) {
+                5 -> 0
+                15 -> 1
+                else -> 2
+            }
+        )
+        streamQuality.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                streamQualitySetting = progress
+                streamQualityValue.text = "$progress%"
+                streamPreferences.edit().putInt("quality", progress).apply()
+                scheduleStreamSettingsUpdate()
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+        })
+        bandwidthLimit.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(
+                parent: AdapterView<*>?,
+                view: View?,
+                position: Int,
+                id: Long
+            ) {
+                bandwidthLimitMbps = when (position) {
+                    0 -> 5
+                    1 -> 15
+                    else -> 0
+                }
+                streamPreferences.edit().putInt("bandwidth_mbps", bandwidthLimitMbps).apply()
+                scheduleStreamSettingsUpdate()
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
 
         readDisplayInfo()
         discoveryReceiver = HostDiscoveryReceiver(this, ::onHostFound, ::showError)
@@ -191,7 +257,14 @@ class MainActivity : Activity() {
         try {
             Thread {
                 try {
-                    ConnectionRequester.request(host, displayWidth, displayHeight, refreshRate)
+                    ConnectionRequester.request(
+                        host,
+                        displayWidth,
+                        displayHeight,
+                        refreshRate,
+                        streamQualitySetting,
+                        bandwidthLimitMbps
+                    )
                     val receiver = StreamReceiver()
                     streamReceiver = receiver
                     connectedHost = host
@@ -200,9 +273,18 @@ class MainActivity : Activity() {
                         startSessionStats()
                     }
 
-                    receiver.receive(host) { bitmap, frameSize ->
-                        queueFrame(host, bitmap, frameSize)
-                    }
+                    receiver.receive(
+                        host,
+                        onFrame = { bitmap -> queueFrame(host, bitmap) },
+                        onBytesReceived = { frameSize ->
+                            bytesReceived.addAndGet(frameSize.toLong())
+                        },
+                        onError = { ex ->
+                            if (connectedHost == host) {
+                                handleConnectionFailure(ex)
+                            }
+                        }
+                    )
                 } catch (ex: Exception) {
                     if (connectedHost == host) {
                         handleConnectionFailure(ex)
@@ -218,12 +300,14 @@ class MainActivity : Activity() {
 
     private fun handleConnectionFailure(ex: Exception) {
         runOnUiThread {
+            val host = connectedHost
             connectedHost = null
             streamReceiver?.stop()
             streamReceiver = null
             clearFrameQueue()
             showHostMenu()
             showError(ex)
+            host?.let(::notifyHostDisconnected)
         }
     }
 
@@ -339,14 +423,23 @@ class MainActivity : Activity() {
         showHostMenu()
         statusView.text = "Đã ngắt kết nối"
         if (host != null) {
-            Thread {
-                try {
-                    ConnectionRequester.disconnect(host)
-                } catch (ex: Exception) {
-                    showError(ex)
-                }
-            }.start()
+            notifyHostDisconnected(host)
         }
+    }
+
+    private fun notifyHostDisconnected(host: HostInfo) {
+        Thread {
+            try {
+                ConnectionRequester.disconnect(host)
+            } catch (ex: Exception) {
+                showError(ex)
+            }
+        }.start()
+    }
+
+    private fun scheduleStreamSettingsUpdate() {
+        mainHandler.removeCallbacks(streamSettingsRunnable)
+        mainHandler.postDelayed(streamSettingsRunnable, STREAM_SETTINGS_DEBOUNCE_MS)
     }
 
     private fun toggleStats() {
@@ -419,13 +512,12 @@ class MainActivity : Activity() {
         return String.format(Locale.US, "%02d:%02d", minutes, remainingSeconds)
     }
 
-    private fun queueFrame(host: HostInfo, bitmap: Bitmap, frameSize: Int) {
+    private fun queueFrame(host: HostInfo, bitmap: Bitmap) {
         if (connectedHost != host) {
             bitmap.recycle()
             return
         }
 
-        bytesReceived.addAndGet(frameSize.toLong())
         val oldPending = synchronized(frameLock) {
             val previous = pendingBitmap
             pendingBitmap = bitmap
@@ -643,8 +735,11 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         mainHandler.removeCallbacks(refreshRunnable)
         mainHandler.removeCallbacks(statsRunnable)
+        mainHandler.removeCallbacks(streamSettingsRunnable)
         clearFrameQueue()
         streamReceiver?.stop()
+        connectedHost?.let(::notifyHostDisconnected)
+        connectedHost = null
         discoveryReceiver?.stop()
         super.onDestroy()
     }
@@ -652,5 +747,6 @@ class MainActivity : Activity() {
     companion object {
         private const val HOST_REFRESH_INTERVAL_MS = 2_000L
         private const val STATS_INTERVAL_MS = 1_000L
+        private const val STREAM_SETTINGS_DEBOUNCE_MS = 150L
     }
 }

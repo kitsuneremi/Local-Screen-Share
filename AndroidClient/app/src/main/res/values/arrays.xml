@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="bandwidth_limits">
+        <item>5 Mbps</item>
+        <item>15 Mbps</item>
+        <item>Không giới hạn</item>
+    </string-array>
+</resources>

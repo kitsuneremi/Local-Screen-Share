@@ -10,8 +10,9 @@ dotnet build RemoteView.Host.csproj -c Release
 
 ## Chạy
 
-1. Cài Virtual Display Driver bằng `VirtualDriver\Install.ps1`.
-2. Mở host; host ghi `C:\VirtualDisplayDriver\vdd_settings.xml`, restart driver và quảng bá bằng multicast.
-3. Android chọn resolution/fps và chạm host.
-4. Host cập nhật XML và restart driver để áp dụng cấu hình.
-5. Android kết nối TCP 5003; Host chụp virtual display và gửi JPEG frame.
+1. Cài và mở Host; bộ cài không khởi động Virtual Display Driver.
+2. Host quảng bá bằng multicast và chờ Android.
+3. Khi Android kết nối, Host cài driver nếu cần, bật virtual display theo resolution/fps đã nhận và stream qua TCP 5003.
+4. Khi Android ngắt kết nối, Host đặt số virtual display về 0.
+
+Host version: `1.1.0`. Host hiển thị các địa chỉ IPv4 đang hoạt động, có checkbox bật/tắt startup trong `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, và lưu log kết nối/ngắt kết nối tại `%ProgramData%\RemoteView\host.log`. Đóng cửa sổ cho phép thu xuống khay hoặc thoát, có thể ghi nhớ lựa chọn. Mutex toàn máy chặn chạy nhiều instance. Driver được cài theo yêu cầu kết nối; khi chạy file Host độc lập, đặt `Install-Driver.ps1` cạnh file EXE. Cấu hình cài đặt không tạo monitor; khi gặp UMDF Code 43, script khôi phục VDD về 1920x1080@60 nhưng giữ monitor tắt cho đến khi Host áp dụng cấu hình client. Lỗi ghi tại `%ProgramData%\RemoteView\driver-install-details.log`.
