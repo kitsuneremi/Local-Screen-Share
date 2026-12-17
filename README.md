@@ -22,6 +22,8 @@ Cài `RemoteView.apk` trên Android bằng Android Studio hoặc `adb install -r
 ## Phiên bản
 Yêu cầu nâng phiên bản nhỏ mỗi lần chỉnh sửa (ví dụ 1.1.1 lên 1.1.2)
 
+v1.2.0 tối ưu capture DXGI và cấu hình NVENC độ trễ thấp để xử lý vấn đề FPS/độ trễ.
+
 ## Luồng
 
 1. `RemoteView-Setup-1.2.0.exe` cài WindowsHost mà không khởi động Virtual Display Driver.
