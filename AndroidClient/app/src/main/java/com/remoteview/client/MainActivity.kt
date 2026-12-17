@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.SurfaceTexture
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
@@ -16,6 +17,8 @@ import android.os.SystemClock
 import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.Surface
+import android.view.TextureView
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewParent
@@ -46,6 +49,7 @@ class MainActivity : Activity() {
     private lateinit var statusView: TextView
     private lateinit var displayInfoView: TextView
     private lateinit var streamView: ImageView
+    private lateinit var streamTextureView: TextureView
     private lateinit var menuPanel: LinearLayout
     private lateinit var menuToggle: ImageButton
     private lateinit var menuOpacity: SeekBar
@@ -96,6 +100,9 @@ class MainActivity : Activity() {
     private var pendingHost: HostInfo? = null
     private var frameScheduled = false
     private var displayedBitmap: Bitmap? = null
+    @Volatile
+    private var videoSurface: Surface? = null
+    private var h264VideoActive = false
 
     private val drawLatestFrameRunnable = Runnable { drawLatestFrame() }
 
@@ -134,6 +141,31 @@ class MainActivity : Activity() {
         statusView = findViewById(R.id.status)
         displayInfoView = findViewById(R.id.display_info)
         streamView = findViewById(R.id.stream_view)
+        streamTextureView = findViewById(R.id.stream_texture)
+        streamTextureView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(
+                surfaceTexture: SurfaceTexture,
+                width: Int,
+                height: Int
+            ) {
+                videoSurface?.release()
+                videoSurface = Surface(surfaceTexture)
+            }
+
+            override fun onSurfaceTextureSizeChanged(
+                surfaceTexture: SurfaceTexture,
+                width: Int,
+                height: Int
+            ) = Unit
+
+            override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
+                videoSurface?.release()
+                videoSurface = null
+                return true
+            }
+
+            override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) = Unit
+        }
         menuPanel = findViewById(R.id.menu_panel)
         menuToggle = findViewById(R.id.menu_toggle)
         menuOpacity = findViewById(R.id.menu_opacity)
@@ -265,7 +297,11 @@ class MainActivity : Activity() {
                         streamQualitySetting,
                         bandwidthLimitMbps
                     )
-                    val receiver = StreamReceiver()
+                    val logFile = java.io.File(
+                        getExternalFilesDir(null) ?: filesDir,
+                        "logs/stream-performance.log"
+                    )
+                    val receiver = StreamReceiver(this, logFile)
                     streamReceiver = receiver
                     connectedHost = host
                     runOnUiThread {
@@ -275,7 +311,24 @@ class MainActivity : Activity() {
 
                     receiver.receive(
                         host,
+                        videoSurfaceProvider = { videoSurface?.takeIf { it.isValid } },
                         onFrame = { bitmap -> queueFrame(host, bitmap) },
+                        onVideoFrameRendered = {
+                            framesReceived.incrementAndGet()
+                            runOnUiThread {
+                                if (connectedHost == host && h264VideoActive) {
+                                    streamView.visibility = View.GONE
+                                }
+                            }
+                        },
+                        onVideoModeChanged = { enabled ->
+                            runOnUiThread {
+                                h264VideoActive = enabled
+                                if (!enabled) {
+                                    streamView.visibility = View.VISIBLE
+                                }
+                            }
+                        },
                         onBytesReceived = { frameSize ->
                             bytesReceived.addAndGet(frameSize.toLong())
                         },
@@ -385,6 +438,7 @@ class MainActivity : Activity() {
 
     private fun showStreamView() {
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        h264VideoActive = false
         streamView.visibility = View.VISIBLE
         hostUi.visibility = View.GONE
         connectedUi.visibility = View.VISIBLE
@@ -397,6 +451,7 @@ class MainActivity : Activity() {
 
     private fun showHostMenu() {
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        h264VideoActive = false
         streamView.visibility = View.GONE
         hostUi.visibility = View.VISIBLE
         connectedUi.visibility = View.GONE
@@ -712,7 +767,7 @@ class MainActivity : Activity() {
                 }
             }
             updateMenuPosition()
-            if (streamView.visibility == View.VISIBLE) {
+            if (isStreamVisible()) {
                 enterImmersiveMode()
             }
         }
@@ -720,14 +775,14 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (streamView.visibility == View.VISIBLE) {
+        if (isStreamVisible()) {
             enterImmersiveMode()
         }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && streamView.visibility == View.VISIBLE) {
+        if (hasFocus && isStreamVisible()) {
             enterImmersiveMode()
         }
     }
@@ -738,10 +793,16 @@ class MainActivity : Activity() {
         mainHandler.removeCallbacks(streamSettingsRunnable)
         clearFrameQueue()
         streamReceiver?.stop()
+        videoSurface?.release()
+        videoSurface = null
         connectedHost?.let(::notifyHostDisconnected)
         connectedHost = null
         discoveryReceiver?.stop()
         super.onDestroy()
+    }
+
+    private fun isStreamVisible(): Boolean {
+        return streamView.visibility == View.VISIBLE || h264VideoActive
     }
 
     companion object {

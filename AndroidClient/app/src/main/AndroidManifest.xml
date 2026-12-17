@@ -7,7 +7,7 @@
 
     <application
         android:allowBackup="false"
-        android:label="RemoteView 1.1.0"
+        android:label="RemoteView 1.2.0"
         android:supportsRtl="true"
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="true">

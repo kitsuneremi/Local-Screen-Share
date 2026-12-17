@@ -8,8 +8,6 @@ namespace RemoteView.Host;
 
 public sealed class MainForm : Form
 {
-    private const string RunRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string RunRegistryValue = "RemoteViewHost";
     private const string PreferencesRegistryPath = @"Software\RemoteView\Host";
     private const string CloseBehaviorRegistryValue = "CloseBehavior";
     private static readonly Color AccentColor = Color.FromArgb(0x18, 0xE0, 0xD9);
@@ -27,7 +25,7 @@ public sealed class MainForm : Form
         "host.log");
     private readonly NotifyIcon _trayIcon;
     private readonly ContextMenuStrip _trayMenu = new();
-    private readonly ToolStripMenuItem _startupMenuItem;
+    private readonly StartupManager _startupManager = new();
     private readonly VirtualMonitorManager _virtualMonitor = new();
     private readonly DiscoveryBroadcaster _discoveryBroadcaster = new();
     private readonly ScreenStreamer _screenStreamer;
@@ -37,6 +35,8 @@ public sealed class MainForm : Form
     private bool _driverInstallAttempted;
     private bool _driverInstallInProgress;
     private bool _exitRequested;
+    private bool _updatingStartupOption;
+    private readonly bool _startedAtWindows;
     private (int Width, int Height, int Fps)? _pendingConfig;
     private readonly SemaphoreSlim _configGate = new(1, 1);
 
@@ -45,13 +45,18 @@ public sealed class MainForm : Form
         _startedAtWindows = startedAtWindows;
         _screenStreamer = new ScreenStreamer(message =>
             BeginInvoke(() => AppendLog(message)));
-        var hostVersion = typeof(MainForm).Assembly.GetName().Version?.ToString(3) ?? "1.1.0";
+        var hostVersion = typeof(MainForm).Assembly.GetName().Version?.ToString(3) ?? "1.2.0";
         Text = $"RemoteView Host v{hostVersion}";
         Width = 900;
         Height = 640;
         MinimumSize = new Size(720, 500);
         BackColor = Color.FromArgb(0xF2, 0xF7, 0xF7);
         StartPosition = FormStartPosition.CenterScreen;
+        if (_startedAtWindows)
+        {
+            ShowInTaskbar = false;
+            Opacity = 0;
+        }
         BuildInterface(hostVersion);
         LoadPreviousLogs();
 
@@ -75,7 +80,16 @@ public sealed class MainForm : Form
         {
             ShowMainWindow();
         };
-        _startupCheckBox.Checked = IsStartupEnabled();
+        try
+        {
+            _startupManager.MigrateLegacyEntry();
+            _startupCheckBox.Checked = _startupManager.IsEnabled();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or
+                                   UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            AppendLog($"Không thể đồng bộ tùy chọn khởi động cùng Windows: {ex.Message}");
+        }
         _startupCheckBox.CheckedChanged += StartupCheckBox_CheckedChanged;
         _networkRefreshTimer.Tick += (_, _) => RefreshIpAddresses();
         Load += (_, _) =>
@@ -84,6 +98,10 @@ public sealed class MainForm : Form
             _networkRefreshTimer.Start();
             StartNetworkServices();
             AppendLog("Host sẵn sàng; virtual display chỉ bật khi Android kết nối.");
+            if (_startedAtWindows)
+            {
+                HideToTray();
+            }
         };
         FormClosing += MainForm_FormClosing;
         FormClosed += (_, _) =>
@@ -140,8 +158,7 @@ public sealed class MainForm : Form
         _startupCheckBox.ForeColor = Color.FromArgb(55, 48, 145);
         _startupCheckBox.Font = new Font("Segoe UI", 11F, FontStyle.Bold);
         _startupCheckBox.Location = new Point(18, 13);
-        _startupCheckBox.CheckedChanged += (_, _) =>
-            SetStartupEnabled(_startupCheckBox.Checked);
+        _startupCheckBox.CheckedChanged += StartupCheckBox_CheckedChanged;
 
         var startupHint = new Label
         {
@@ -170,52 +187,11 @@ public sealed class MainForm : Form
 
     private void ShowMainWindow()
     {
+        Opacity = 1;
         Show();
         ShowInTaskbar = true;
         WindowState = FormWindowState.Normal;
         Activate();
-    }
-
-    private void SyncStartupOption()
-    {
-        try
-        {
-            var enabled = _startupManager.IsEnabled();
-            _startupCheckBox.Checked = enabled;
-            _startupMenuItem.Checked = enabled;
-        }
-        catch (Exception ex)
-        {
-            AppendLog(ex.Message);
-        }
-    }
-
-    private void SetStartupEnabled(bool enabled)
-    {
-        if (_updatingStartupOption)
-        {
-            return;
-        }
-
-        _updatingStartupOption = true;
-        try
-        {
-            _startupManager.SetEnabled(enabled);
-            _startupCheckBox.Checked = enabled;
-            _startupMenuItem.Checked = enabled;
-            AppendLog(enabled
-                ? "Đã bật khởi động cùng Windows."
-                : "Đã tắt khởi động cùng Windows.");
-        }
-        catch (Exception ex)
-        {
-            SyncStartupOption();
-            AppendLog(ex.Message);
-        }
-        finally
-        {
-            _updatingStartupOption = false;
-        }
     }
 
     private void StartNetworkServices()
@@ -574,48 +550,39 @@ public sealed class MainForm : Form
         }
     }
 
-    private bool IsStartupEnabled()
-    {
-        using var runKey = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunRegistryPath);
-        return runKey?.GetValue(RunRegistryValue) is string;
-    }
-
     private void UpdateStartupSetting()
     {
         var previousValue = !_startupCheckBox.Checked;
         try
         {
-            using var runKey = Registry.CurrentUser.CreateSubKey(RunRegistryPath, writable: true);
-            if (runKey is null)
-            {
-                throw new IOException("Windows không mở được khóa khởi động cùng Windows.");
-            }
-
-            if (_startupCheckBox.Checked)
-            {
-                var executable = Environment.ProcessPath ??
-                    Path.Combine(AppContext.BaseDirectory, "RemoteView.Host.exe");
-                runKey.SetValue(RunRegistryValue, $"\"{executable}\"");
-                AppendLog("Đã bật khởi động RemoteView cùng Windows.");
-            }
-            else
-            {
-                runKey.DeleteValue(RunRegistryValue, throwOnMissingValue: false);
-                AppendLog("Đã tắt khởi động RemoteView cùng Windows.");
-            }
+            _startupManager.SetEnabled(_startupCheckBox.Checked);
+            AppendLog(_startupCheckBox.Checked
+                ? "Đã bật khởi động RemoteView cùng Windows."
+                : "Đã tắt khởi động RemoteView cùng Windows.");
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or
                                    System.Security.SecurityException)
         {
             AppendLog($"Không thể cập nhật khởi động cùng Windows: {ex.Message}");
-            _startupCheckBox.CheckedChanged -= StartupCheckBox_CheckedChanged;
-            _startupCheckBox.Checked = previousValue;
-            _startupCheckBox.CheckedChanged += StartupCheckBox_CheckedChanged;
+            _updatingStartupOption = true;
+            try
+            {
+                _startupCheckBox.Checked = previousValue;
+            }
+            finally
+            {
+                _updatingStartupOption = false;
+            }
         }
     }
 
-    private void StartupCheckBox_CheckedChanged(object? sender, EventArgs e) =>
-        UpdateStartupSetting();
+    private void StartupCheckBox_CheckedChanged(object? sender, EventArgs e)
+    {
+        if (!_updatingStartupOption)
+        {
+            UpdateStartupSetting();
+        }
+    }
 
     private void MainForm_FormClosing(object? sender, FormClosingEventArgs e)
     {
@@ -692,14 +659,11 @@ public sealed class MainForm : Form
         }
     }
 
-    private void ShowMainWindow()
+    private void HideToTray()
     {
-        Show();
-        WindowState = FormWindowState.Normal;
-        Activate();
+        ShowInTaskbar = false;
+        Hide();
     }
-
-    private void HideToTray() => Hide();
 
     private void ExitHost()
     {

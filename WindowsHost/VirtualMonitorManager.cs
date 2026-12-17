@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Drawing;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Xml;
 
@@ -25,6 +27,18 @@ public sealed class VirtualMonitorManager
         }
     }
 
+    public void Stop()
+    {
+        try
+        {
+            Disconnect();
+        }
+        finally
+        {
+            DisableDriver();
+        }
+    }
+
     public void Disconnect(bool updateLiveDriver = true)
     {
         WriteConfig(0);
@@ -32,11 +46,69 @@ public sealed class VirtualMonitorManager
         {
             ApplyLiveDisplayCount(0);
         }
+        DetachVirtualDisplay();
+    }
+
+    private static void DetachVirtualDisplay()
+    {
+        var deviceName = ScreenStreamer.FindVirtualDisplayDeviceName();
+        if (deviceName is null)
+        {
+            return;
+        }
+
+        var mode = new DEVMODE
+        {
+            dmDeviceName = string.Empty,
+            dmFormName = string.Empty,
+            dmSize = (ushort)Marshal.SizeOf<DEVMODE>()
+        };
+        if (!EnumDisplaySettings(deviceName, CurrentSettings, ref mode))
+        {
+            throw new InvalidOperationException(
+                $"Không đọc được cấu hình màn hình ảo {deviceName}.");
+        }
+
+        mode.dmFields = DmPosition | DmPelsWidth | DmPelsHeight;
+        mode.dmPelsWidth = 0;
+        mode.dmPelsHeight = 0;
+        var result = ChangeDisplaySettingsEx(
+            deviceName,
+            ref mode,
+            IntPtr.Zero,
+            0,
+            IntPtr.Zero);
+        if (result != DisplayChangeSuccessful)
+        {
+            throw new InvalidOperationException(
+                $"Windows không thể tháo màn hình ảo {deviceName} (mã {result}).");
+        }
+
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            if (!Screen.AllScreens.Any(screen =>
+                    string.Equals(
+                        screen.DeviceName,
+                        deviceName,
+                        StringComparison.OrdinalIgnoreCase)))
+            {
+                return;
+            }
+            Thread.Sleep(100);
+        }
+
+        throw new InvalidOperationException(
+            $"Màn hình ảo {deviceName} vẫn được Windows giữ hoạt động sau khi ngắt.");
     }
 
     private static void DisableDriver()
     {
         RunElevatedDriverScript("Disable-Driver.ps1");
+    }
+
+    private static void EnableDriver()
+    {
+        RunElevatedDriverScript("Enable-Driver.ps1");
     }
 
     private static void RunElevatedDriverScript(string scriptName)
@@ -233,6 +305,84 @@ public sealed class VirtualMonitorManager
         var commandBytes = Encoding.Unicode.GetBytes(command);
         pipe.Write(commandBytes);
         pipe.Flush();
+    }
+
+    private const int CurrentSettings = -1;
+    private const int DisplayChangeSuccessful = 0;
+    private const uint DmPosition = 0x00000020;
+    private const uint DmPelsWidth = 0x00080000;
+    private const uint DmPelsHeight = 0x00100000;
+
+    [DllImport("user32.dll", EntryPoint = "EnumDisplaySettingsW", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumDisplaySettings(
+        string deviceName,
+        int modeNumber,
+        ref DEVMODE devMode);
+
+    [DllImport("user32.dll", EntryPoint = "ChangeDisplaySettingsExW", CharSet = CharSet.Unicode)]
+    private static extern int ChangeDisplaySettingsEx(
+        string deviceName,
+        ref DEVMODE devMode,
+        IntPtr window,
+        uint flags,
+        IntPtr parameter);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DEVMODE
+    {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string dmDeviceName;
+        public ushort dmSpecVersion;
+        public ushort dmDriverVersion;
+        public ushort dmSize;
+        public ushort dmDriverExtra;
+        public uint dmFields;
+        public DevModeUnion dmUnion;
+        public short dmColor;
+        public short dmDuplex;
+        public short dmYResolution;
+        public short dmTTOption;
+        public short dmCollate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string dmFormName;
+        public ushort dmLogPixels;
+        public uint dmBitsPerPel;
+        public uint dmPelsWidth;
+        public uint dmPelsHeight;
+        public uint dmDisplayFlags;
+        public uint dmDisplayFrequency;
+        public uint dmICMMethod;
+        public uint dmICMIntent;
+        public uint dmMediaType;
+        public uint dmDitherType;
+        public uint dmReserved1;
+        public uint dmReserved2;
+        public uint dmPanningWidth;
+        public uint dmPanningHeight;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct DevModeUnion
+    {
+        [FieldOffset(0)]
+        public Point dmPosition;
+        [FieldOffset(0)]
+        public short dmOrientation;
+        [FieldOffset(2)]
+        public short dmPaperSize;
+        [FieldOffset(4)]
+        public short dmPaperLength;
+        [FieldOffset(6)]
+        public short dmPaperWidth;
+        [FieldOffset(8)]
+        public short dmScale;
+        [FieldOffset(10)]
+        public short dmCopies;
+        [FieldOffset(12)]
+        public short dmDefaultSource;
+        [FieldOffset(14)]
+        public short dmPrintQuality;
     }
 
 }

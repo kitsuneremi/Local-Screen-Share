@@ -27,6 +27,11 @@ foreach ($path in @($hostExe, $installScript, $uninstallScript, $restartScript))
         throw "Không tìm thấy tệp cần đóng gói: $path"
     }
 }
+foreach ($path in @($enableScript, $disableScript)) {
+    if (-not (Test-Path -LiteralPath $path)) {
+        throw "Không tìm thấy tệp cần đóng gói: $path"
+    }
+}
 
 if ((Get-Item -LiteralPath $hostExe).VersionInfo.ProductVersion -ne $version) {
     throw "Host binary không khớp phiên bản ${version}: $hostExe"
@@ -57,6 +62,8 @@ try {
     Copy-Item -LiteralPath $installScript -Destination $staging
     Copy-Item -LiteralPath $uninstallScript -Destination $staging
     Copy-Item -LiteralPath $restartScript -Destination $staging
+    Copy-Item -LiteralPath $enableScript -Destination $staging
+    Copy-Item -LiteralPath $disableScript -Destination $staging
 
     $outputDirectory = Join-Path $root "dist\Installer"
     New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null

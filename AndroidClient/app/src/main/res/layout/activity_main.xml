@@ -3,6 +3,12 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
+    <TextureView
+        android:id="@+id/stream_texture"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:keepScreenOn="true" />
+
     <ImageView
         android:id="@+id/stream_view"
         android:layout_width="match_parent"
@@ -33,7 +39,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="RemoteView v1.1.0"
+                android:text="RemoteView v1.2.0"
                 android:textColor="@color/rv_white"
                 android:textSize="28sp"
                 android:textStyle="bold" />
@@ -177,7 +183,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Hiệu năng  ←  Chất lượng"
+            android:text="Chất lượng hình ảnh"
             android:textColor="@color/rv_navy"
             android:textSize="12sp" />
 
